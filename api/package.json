@@ -1,0 +1,23 @@
+{
+  "name": "erp-tracability-api",
+  "version": "1.0.0",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "seed": "node -e \"require('./src/services/fabric').initFabric().then(() => require('./src/services/seeder').seed()).then(() => process.exit(0))\""
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "ERP Traceability API - Hyperledger Fabric backend",
+  "dependencies": {
+    "@grpc/grpc-js": "^1.12.5",
+    "@hyperledger/fabric-gateway": "^1.7.1",
+    "@hyperledger/fabric-protos": "^0.3.4",
+    "compression": "^1.8.1",
+    "cors": "^2.8.6",
+    "dotenv": "^16.4.7",
+    "express": "^5.2.1",
+    "uuid": "^13.0.0"
+  }
+}

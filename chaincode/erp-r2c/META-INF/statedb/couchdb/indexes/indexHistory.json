@@ -1,0 +1,8 @@
+{
+  "index": {
+    "fields": ["docType", "rootId", "moduleType", "version"]
+  },
+  "ddoc": "indexHistoryByRoot",
+  "name": "indexHistoryByRoot",
+  "type": "json"
+}

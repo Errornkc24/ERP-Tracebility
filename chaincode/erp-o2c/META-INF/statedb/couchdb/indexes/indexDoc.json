@@ -1,0 +1,21 @@
+{
+  "index": {
+    "fields": [
+      "docType",
+      "moduleType",
+      "rootId",
+      "recordId",
+      "state",
+      "actor.userId",
+      "actor.name",
+      "organizationId",
+      "businessProcess",
+      "version",
+      "timestamps.eventTime",
+      "blockchainMeta.txId"
+    ]
+  },
+  "ddoc": "erpIndexDoc",
+  "name": "erpIndex",
+  "type": "json"
+}

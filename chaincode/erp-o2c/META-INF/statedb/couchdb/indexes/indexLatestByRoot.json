@@ -1,0 +1,6 @@
+{
+  "index": { "fields": ["docType", "rootId", "moduleType"] },
+  "ddoc": "indexLatestByRoot",
+  "name": "indexLatestByRoot",
+  "type": "json"
+}

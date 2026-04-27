@@ -1,0 +1,6 @@
+{
+  "index": { "fields": ["docType", "recordId"] },
+  "ddoc": "indexRecordId",
+  "name": "indexRecordId",
+  "type": "json"
+}
