@@ -10,12 +10,13 @@ volumes:
 
 networks:
   test:
-    name: blocinfra
+    name: erp_tracechain
 
 services:
 
   orderer.example.com:
-    container_name: blocinfra_orderer.example.com
+    container_name: erp_tracechain_orderer.example.com
+    hostname: "erp_tracechain_orderer.example.com"
     image: hyperledger/fabric-orderer:2.5.15
     labels:
       service: hyperledger-fabric
@@ -50,14 +51,15 @@ services:
         - ../organizations/ordererOrganizations/example.com/orderers/orderer.example.com/tls/:/var/hyperledger/orderer/tls
         - orderer.example.com:/var/hyperledger/production/orderer
     ports:
-      - 2011:7050
-      - 2014:7053
-      - 2027:9443
+      - 6002:7050
+      - 6005:7053
+      - 6018:9443
     networks:
       - test
 
   peer0.org1.example.com:
-    container_name: blocinfra_peer0.org1.example.com
+    container_name: erp_tracechain_peer0.org1.example.com
+    hostname: "erp_tracechain_peer0.org1.example.com"
     image: hyperledger/fabric-peer:2.5.15
     labels:
       service: hyperledger-fabric
@@ -90,13 +92,14 @@ services:
     working_dir: /root
     command: peer node start
     ports:
-      - 2012:7051
-      - 2028:9444
+      - 6003:7051
+      - 6019:9444
     networks:
       - test
 
   peer0.org2.example.com:
-    container_name: blocinfra_peer0.org2.example.com
+    container_name: erp_tracechain_peer0.org2.example.com
+    hostname: "erp_tracechain_peer0.org2.example.com"
     image: hyperledger/fabric-peer:2.5.15
     labels:
       service: hyperledger-fabric
@@ -129,7 +132,7 @@ services:
     working_dir: /root
     command: peer node start
     ports:
-      - 2022:9051
-      - 2029:9445
+      - 6013:9051
+      - 6020:9445
     networks:
       - test

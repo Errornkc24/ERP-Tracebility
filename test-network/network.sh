@@ -21,7 +21,7 @@ ROOTDIR=$(cd "$(dirname "$0")" && pwd)
 export PATH=${ROOTDIR}/../bin:${PWD}/../bin:$PATH
 export FABRIC_CFG_PATH=${PWD}/configtx
 export VERBOSE=false
-export COMPOSE_PROJECT_NAME=blocinfra
+export COMPOSE_PROJECT_NAME=erp_tracechain
 
 # push to the required directory & set a trap to go back if needed
 pushd ${ROOTDIR} > /dev/null
@@ -40,18 +40,20 @@ infoln "Using ${CONTAINER_CLI} and ${CONTAINER_CLI_COMPOSE}"
 # Obtain CONTAINER_IDS and remove them
 # This function is called when you bring a network down
 function clearContainers() {
+  local prefix="${COMPOSE_PROJECT_NAME:-blocinfra}"
   infoln "Removing remaining containers"
-  ${CONTAINER_CLI} rm -f $(${CONTAINER_CLI} ps -aq --filter name=blocinfra_) 2>/dev/null || true
-  ${CONTAINER_CLI} rm -f $(${CONTAINER_CLI} ps -aq --filter name='blocinfra_dev-peer*') 2>/dev/null || true
-  ${CONTAINER_CLI} kill "$(${CONTAINER_CLI} ps -q --filter name=ccaas)" 2>/dev/null || true
+  ${CONTAINER_CLI} rm -f $(${CONTAINER_CLI} ps -aq --filter name=${prefix}_) 2>/dev/null || true
+  ${CONTAINER_CLI} rm -f $(${CONTAINER_CLI} ps -aq --filter name="${prefix}_dev-peer*") 2>/dev/null || true
+  ${CONTAINER_CLI} kill "$(${CONTAINER_CLI} ps -q --filter name=${prefix}_ccaas)" 2>/dev/null || true
 }
 
 # Delete any images that were generated as a part of this setup
 # specifically the following images are often left behind:
 # This function is called when you bring the network down
 function removeUnwantedImages() {
+  local prefix="${COMPOSE_PROJECT_NAME:-blocinfra}"
   infoln "Removing generated chaincode docker images"
-  ${CONTAINER_CLI} image rm -f $(${CONTAINER_CLI} images -aq --filter reference='dev-peer*') 2>/dev/null || true
+  ${CONTAINER_CLI} image rm -f $(${CONTAINER_CLI} images -aq --filter reference="${prefix}_dev-peer*") 2>/dev/null || true
 }
 
 # Versions of fabric known not to work with the test network
@@ -244,7 +246,7 @@ function createOrgs() {
     while [[ $rc -ne 0 && $COUNTER -lt $MAX_RETRY ]]; do
       sleep 1
       set -x
-      fabric-ca-client getcainfo -u https://admin:adminpw@localhost:2015 --caname ca-org1 --tls.certfiles "${PWD}/organizations/fabric-ca/org1/ca-cert.pem"
+      fabric-ca-client getcainfo -u https://admin:adminpw@localhost:6006 --caname ca-org1 --tls.certfiles "${PWD}/organizations/fabric-ca/org1/ca-cert.pem"
       res=$?
     { set +x; } 2>/dev/null
     rc=$res  # Update rc
@@ -459,7 +461,7 @@ function networkDown() {
   # Don't remove the generated artifacts -- note, the ledgers are always removed
   if [ "$MODE" != "restart" ]; then
     # Bring down the network, deleting the volumes
-    ${CONTAINER_CLI} volume rm erpnet_orderer.example.com erpnet_peer0.org1.example.com erpnet_peer0.org2.example.com
+    ${CONTAINER_CLI} volume rm erp_tracechain_orderer.example.com erp_tracechain_peer0.org1.example.com erp_tracechain_peer0.org2.example.com
     #Cleanup the chaincode containers
     clearContainers
     #Cleanup images

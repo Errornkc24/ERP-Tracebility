@@ -8,12 +8,13 @@ volumes:
 
 networks:
   test:
-    name: blocinfra
+    name: erp_tracechain
 
 services:
 
   orderer.example.com:
-    container_name: blocinfra_orderer.example.com
+    container_name: erp_tracechain_orderer.example.com
+    hostname: "erp_tracechain_orderer.example.com"
     image: hyperledger/fabric-orderer:latest
     labels:
       service: hyperledger-fabric
@@ -48,14 +49,15 @@ services:
       - ../organizations/ordererOrganizations/example.com/orderers/orderer.example.com/tls/:/var/hyperledger/orderer/tls
       - orderer.example.com:/var/hyperledger/production/orderer
     ports:
-      - 2011:7050
-      - 2014:7053
-      - 2027:9443
+      - 6002:7050
+      - 6005:7053
+      - 6018:9443
     networks:
       - test
 
   orderer2.example.com:
-    container_name: blocinfra_orderer2.example.com
+    container_name: erp_tracechain_orderer2.example.com
+    hostname: "erp_tracechain_orderer2.example.com"
     image: hyperledger/fabric-orderer:latest
     labels:
       service: hyperledger-fabric
@@ -91,13 +93,14 @@ services:
       - orderer2.example.com:/var/hyperledger/production/orderer
     ports:
       - 2013:7052
-      - 2016:7055
+      - 6007:7055
       - 9446:9446
     networks:
       - test
 
   orderer3.example.com:
-    container_name: blocinfra_orderer3.example.com
+    container_name: erp_tracechain_orderer3.example.com
+    hostname: "erp_tracechain_orderer3.example.com"
     image: hyperledger/fabric-orderer:latest
     labels:
       service: hyperledger-fabric
@@ -133,13 +136,14 @@ services:
       - orderer3.example.com:/var/hyperledger/production/orderer
     ports:
       - 7056:7056
-      - 2017:7057
+      - 6008:7057
       - 9447:9447
     networks:
       - test
 
   orderer4.example.com:
-    container_name: blocinfra_orderer4.example.com
+    container_name: erp_tracechain_orderer4.example.com
+    hostname: "erp_tracechain_orderer4.example.com"
     image: hyperledger/fabric-orderer:latest
     labels:
       service: hyperledger-fabric
@@ -175,7 +179,7 @@ services:
       - orderer4.example.com:/var/hyperledger/production/orderer
     ports:
       - 7058:7058
-      - 2018:7059
+      - 6009:7059
       - 9448:9448
     networks:
       - test
@@ -184,7 +188,8 @@ services:
 
 
   peer0.org1.example.com:
-    container_name: blocinfra_peer0.org1.example.com
+    container_name: erp_tracechain_peer0.org1.example.com
+    hostname: "erp_tracechain_peer0.org1.example.com"
     image: hyperledger/fabric-peer:latest
     labels:
       service: hyperledger-fabric
@@ -217,13 +222,14 @@ services:
     working_dir: /root
     command: peer node start
     ports:
-      - 2012:7051
-      - 2028:9444
+      - 6003:7051
+      - 6019:9444
     networks:
       - test
 
   peer0.org2.example.com:
-    container_name: blocinfra_peer0.org2.example.com
+    container_name: erp_tracechain_peer0.org2.example.com
+    hostname: "erp_tracechain_peer0.org2.example.com"
     image: hyperledger/fabric-peer:latest
     labels:
       service: hyperledger-fabric
@@ -256,7 +262,7 @@ services:
     working_dir: /root
     command: peer node start
     ports:
-      - 2022:9051
-      - 2029:9445
+      - 6013:9051
+      - 6020:9445
     networks:
       - test

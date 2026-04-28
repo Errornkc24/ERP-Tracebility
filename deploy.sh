@@ -86,10 +86,6 @@ done
 # ─── Step 1: Bring up test-network with CouchDB ───
 info "Step 1: Starting Fabric test-network with CouchDB..."
 cd "$TEST_NETWORK"
-./network.sh down 2>/dev/null || true
-docker rm -f $(docker ps -aq --filter "name=${PROJECT_NAME}_") 2>/dev/null || true
-docker rm -f $(docker ps -aq --filter "name=dev-peer") 2>/dev/null || true
-docker volume prune -f 2>/dev/null || true
 ./network.sh up createChannel -ca -s couchdb -c "$CHANNEL_NAME"
 info "Test-network up on channel '$CHANNEL_NAME'"
 

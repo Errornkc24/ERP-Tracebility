@@ -129,21 +129,60 @@ build_mappings() {
     echo -e "${GREEN}Created ${#PORT_MAP[@]} port mappings${NC}"
 }
 
+# Load previous state if exists - maps original Fabric port -> last assigned host port
+declare -A PREV_MAP
+load_previous_state() {
+    local state_file="$SCRIPT_DIR/.port_state"
+    if [[ -f "$state_file" ]]; then
+        while IFS='=' read -r k v; do
+            [[ -n "$k" && -n "$v" && "$k" != "OLD_NETWORK" ]] && PREV_MAP[$k]=$v
+        done < "$state_file"
+        echo -e "${BLUE}Loaded previous state: ${#PREV_MAP[@]} mappings${NC}"
+    else
+        # Auto-detect previous mappings by scanning compose files
+        # Looking for ports section: "- HOSTPORT:CONTAINERPORT" patterns (with leading hyphen)
+        echo -e "${BLUE}Auto-detecting previous mappings from compose files...${NC}"
+        for orig in "${!PORTS[@]}"; do
+            local found=$(grep -hoE "^[[:space:]]+-[[:space:]]*[\"']?[0-9]+:${orig}[\"']?[[:space:]]*$" $(find "$SCRIPT_DIR" -type f \( -name "*.yaml" -o -name "*.yml" \) ! -path "*/.port_backup_*" 2>/dev/null) 2>/dev/null | head -1 | grep -oE "[0-9]+:${orig}" | cut -d: -f1)
+            [[ -n "$found" && "$found" != "$orig" ]] && PREV_MAP[$orig]=$found
+        done
+        echo -e "${BLUE}Auto-detected ${#PREV_MAP[@]} previous mappings${NC}"
+    fi
+}
+
+save_state() {
+    local state_file="$SCRIPT_DIR/.port_state"
+    > "$state_file"
+    for orig in "${!PORT_MAP[@]}"; do
+        echo "${orig}=${PORT_MAP[$orig]}" >> "$state_file"
+    done
+    echo "OLD_NETWORK=${NEW_NETWORK}" >> "$state_file"
+}
+
+# Load previous network name
+load_previous_network() {
+    local state_file="$SCRIPT_DIR/.port_state"
+    if [[ -f "$state_file" ]]; then
+        local prev=$(grep "^OLD_NETWORK=" "$state_file" | cut -d= -f2)
+        [[ -n "$prev" ]] && OLD_NETWORK="$prev"
+    fi
+}
+
 # Create backup
 create_backup() {
     local backup_dir="$SCRIPT_DIR/.port_backup_$(date +%Y%m%d_%H%M%S)"
     echo -e "${YELLOW}Creating backup: ${backup_dir}${NC}"
     mkdir -p "$backup_dir"
 
-    # Backup compose files
-    find "$SCRIPT_DIR" -name "*.yaml" -o -name "*.yml" | grep -E "(compose|docker)" | while read f; do
+    # Backup compose files (skip nested backups)
+    find "$SCRIPT_DIR" -type f \( -name "*.yaml" -o -name "*.yml" \) ! -path "*/.port_backup_*" | grep -E "(compose|docker)" | while read f; do
         local rel="${f#$SCRIPT_DIR/}"
         mkdir -p "$backup_dir/$(dirname "$rel")"
         cp "$f" "$backup_dir/$rel"
     done
 
-    # Backup shell scripts
-    find "$SCRIPT_DIR" -name "*.sh" ! -name "$SCRIPT_NAME" | while read f; do
+    # Backup shell scripts (skip nested backups)
+    find "$SCRIPT_DIR" -type f -name "*.sh" ! -path "*/.port_backup_*" ! -name "$SCRIPT_NAME" | while read f; do
         local rel="${f#$SCRIPT_DIR/}"
         mkdir -p "$backup_dir/$(dirname "$rel")"
         cp "$f" "$backup_dir/$rel"
@@ -153,87 +192,305 @@ create_backup() {
 }
 
 # Update compose file - ports, network name, container names, volume names
-# Uses sed -i directly to preserve file permissions
 update_compose() {
     local file="$1"
     [[ ! -f "$file" ]] && return
     [[ "$file" == *"$SCRIPT_NAME"* ]] && return
 
-    local changed=0
+    local content
+    content=$(cat "$file")
+    local original_content="$content"
 
-    # Update ports
-    for orig in "${!PORT_MAP[@]}"; do
-        local new=${PORT_MAP[$orig]}
-        # Match: - "ORIG:xxx" or - ORIG:xxx (only change left/external port)
-        if grep -qE "^[[:space:]]*-[[:space:]]*[\"']?${orig}:" "$file"; then
-            sed -i -E "s/^([[:space:]]*-[[:space:]]*[\"']?)${orig}:([0-9]+)/\1${new}:\2/g" "$file"
-            changed=1
-        fi
+    # Build PORT_MAP_FLAT as "orig=new orig=new ..." string
+    local pm_flat=""
+    for k in "${!PORT_MAP[@]}"; do
+        pm_flat="${pm_flat}${k}=${PORT_MAP[$k]} "
     done
 
-    # Update network name
-    if [[ -n "$NEW_NETWORK" ]] && grep -q "name: ${OLD_NETWORK}" "$file"; then
-        sed -i "s/name: ${OLD_NETWORK}/name: ${NEW_NETWORK}/g" "$file"
-        changed=1
+    # Update ports using service-context (couchdb0 vs couchdb1 share container port 5984)
+    content=$(NEW_NETWORK="$NEW_NETWORK" PM_FLAT="$pm_flat" python3 -c '
+import os, sys, re
+content = sys.stdin.read()
+
+# Parse port_map from PM_FLAT env
+port_map = {}
+for entry in os.environ.get("PM_FLAT", "").split():
+    if "=" in entry:
+        k, v = entry.split("=", 1)
+        port_map[int(k)] = int(v)
+
+# Per-service mapping: service_name (in compose) -> list of original host ports
+# Container port stays the same (last segment of "X:Y")
+SERVICE_PORTS = {
+    "couchdb0":             [5984],
+    "couchdb1":             [7984],
+    "couchdb2":             [9984],
+    "couchdb3":             [9984],   # not used commonly
+    "ca_org1":              [7054, 17054],
+    "ca_org2":              [8054, 18054],
+    "ca_org3":              [11054],
+    "ca_orderer":           [9054, 19054],
+    "orderer.example.com":  [7050, 7053, 9443],
+    "orderer2.example.com": [7055],
+    "orderer3.example.com": [7057],
+    "orderer4.example.com": [7059],
+    "peer0.org1.example.com": [7051, 9444],
+    "peer0.org2.example.com": [9051, 9445],
+    "peer0.org3.example.com": [11051],
+    "grafana":              [3000],
+    "prometheus":           [9090],
+    "node-exporter":        [9100],
+    "cadvisor":             [8080],
+}
+
+# Container ports (right side) - mapping host->container
+# Most are 1:1, except CouchDB instances which all use 5984 internally
+CONTAINER_PORT = {
+    5984: 5984, 7984: 5984, 9984: 5984,
+    7054: 7054, 8054: 8054, 11054: 11054, 9054: 9054,
+    17054: 17054, 18054: 18054, 19054: 19054,
+    7050: 7050, 7053: 7053, 7055: 7055, 7057: 7057, 7059: 7059,
+    7051: 7051, 7052: 7052, 9444: 9444,
+    9051: 9051, 9052: 9052, 9445: 9445,
+    9443: 9443,
+    11051: 11051, 11052: 11052,
+    3000: 3000, 9090: 9090, 9100: 9100, 8080: 8080,
+}
+
+lines = content.split("\n")
+out = []
+current_service = None
+service_indent = -1
+in_ports = False
+ports_indent = -1
+for line in lines:
+    stripped = line.lstrip(" ")
+    indent = len(line) - len(stripped)
+    # Detect service: 2-space indent under "services:", ends with ":"
+    if indent == 2 and stripped.endswith(":") and not stripped.startswith("#"):
+        svc_name = stripped[:-1].strip()
+        if svc_name in SERVICE_PORTS:
+            current_service = svc_name
+        else:
+            current_service = None
+        in_ports = False
+    # Detect ports: section
+    if current_service and re.match(r"^\s+ports:\s*$", line):
+        in_ports = True
+        ports_indent = indent
+        out.append(line)
+        continue
+    if in_ports and indent <= ports_indent and stripped and not stripped.startswith("-"):
+        in_ports = False
+    if in_ports and re.match(r"^\s+-\s*[\"\x27]?\d+:\d+", line):
+        # parse current "- HOST:CONTAINER"
+        m = re.match(r"^(\s+-\s*[\"\x27]?)(\d+):(\d+)([\"\x27]?\s*)$", line)
+        if m and current_service:
+            prefix, host, cont, suffix = m.groups()
+            cont_int = int(cont)
+            # Find which orig host port this corresponds to
+            # Match by container port and current service
+            for orig_host in SERVICE_PORTS.get(current_service, []):
+                if CONTAINER_PORT.get(orig_host) == cont_int:
+                    if orig_host in port_map:
+                        new_host = port_map[orig_host]
+                        line = f"{prefix}{new_host}:{cont}{suffix}"
+                        break
+    out.append(line)
+sys.stdout.write("\n".join(out))
+' <<< "$content")
+
+    # Update network name - only inside 'networks:' top-level block
+    if [[ -n "$NEW_NETWORK" ]]; then
+        content=$(NEW_NET="$NEW_NETWORK" python3 -c '
+import os, sys
+content = sys.stdin.read()
+new_net = os.environ["NEW_NET"]
+out = []
+in_networks = False
+networks_indent = -1
+for line in content.split("\n"):
+    stripped = line.lstrip(" ")
+    indent = len(line) - len(stripped)
+    if stripped.startswith("networks:") and indent == 0:
+        in_networks = True
+        networks_indent = 0
+        out.append(line)
+        continue
+    if in_networks and stripped and indent == 0 and not stripped.startswith("networks:"):
+        in_networks = False
+    if in_networks and stripped.startswith("name:"):
+        # Replace network name
+        prefix_len = len(line) - len(line.lstrip())
+        out.append(" " * prefix_len + "name: " + new_net)
+    else:
+        out.append(line)
+sys.stdout.write("\n".join(out))
+' <<< "$content")
     fi
 
-    # Update container names - add network prefix
+    # Update container names and hostnames
     if [[ -n "$NEW_NETWORK" ]]; then
         for container in "${CONTAINERS[@]}"; do
-            # Escape dots for regex
             local container_escaped="${container//./\\.}"
-            # Match container_name: xxx (with or without quotes)
-            if grep -qE "container_name:[[:space:]]*[\"']?${container_escaped}[\"']?[[:space:]]*$" "$file"; then
-                sed -i -E "s/(container_name:[[:space:]]*)([\"']?)${container_escaped}([\"']?[[:space:]]*)$/\1\2${NEW_NETWORK}_${container}\3/g" "$file"
-                changed=1
+
+            # Replace container_name and hostname regardless of existing prefix
+            # Match pattern: key: "prefix_name" or key: name
+            content=$(echo "$content" | sed -E "s/(container_name:[[:space:]]*[\"']?)[a-zA-Z0-9_]*${container_escaped}([\"']?)/\1${NEW_NETWORK}_${container}\2/g")
+            content=$(echo "$content" | sed -E "s/(hostname:[[:space:]]*[\"']?)[a-zA-Z0-9_]*${container_escaped}([\"']?)/\1${NEW_NETWORK}_${container}\2/g")
+
+            # If hostname missing but container_name exists, insert hostname line
+            # Use python for reliable indentation-preserving insertion
+            if echo "$content" | grep -qE "container_name:[[:space:]]*[\"']?${NEW_NETWORK}_${container_escaped}[\"']?"; then
+                if ! echo "$content" | grep -qE "hostname:[[:space:]]*[\"']?${NEW_NETWORK}_${container_escaped}[\"']?"; then
+                    content=$(NEW_NET="$NEW_NETWORK" CONTAINER="$container" python3 -c '
+import os, sys, re
+content = sys.stdin.read()
+new_net = os.environ["NEW_NET"]
+container = os.environ["CONTAINER"]
+prefixed = new_net + "_" + container
+pattern = re.compile(r"^(\s+)container_name:\s*[\"\x27]?" + re.escape(prefixed) + r"[\"\x27]?\s*$", re.M)
+out_lines = []
+lines = content.split("\n")
+i = 0
+while i < len(lines):
+    line = lines[i]
+    out_lines.append(line)
+    m = pattern.match(line)
+    if m:
+        indent = m.group(1)
+        # check next line not already hostname for this container
+        nxt = lines[i+1] if i+1 < len(lines) else ""
+        if "hostname:" not in nxt or prefixed not in nxt:
+            out_lines.append(indent + "hostname: \"" + prefixed + "\"")
+    i += 1
+sys.stdout.write("\n".join(out_lines))
+' <<< "$content")
+                fi
             fi
         done
     fi
 
-    # NOTE: We do NOT modify volume names in the YAML files.
-    # Volume prefixing is handled automatically by docker-compose using COMPOSE_PROJECT_NAME.
-    # This is set in network.sh by the update_network_sh function.
-
-    [[ $changed -eq 1 ]] && echo -e "  ${GREEN}Updated:${NC} ${file#$SCRIPT_DIR/}"
+    if [[ "$content" != "$original_content" ]]; then
+        echo "$content" > "$file"
+        echo -e "  ${GREEN}Updated:${NC} ${file#$SCRIPT_DIR/}"
+    fi
 }
 
-# Update shell script - localhost:PORT, localhost-PORT-, and container references
-# Uses sed -i directly to preserve file permissions
+# Update shell script using SERVICE-aware substitution
+# Avoids chain-corruption from number-based replacement
 update_script() {
     local file="$1"
     [[ ! -f "$file" ]] && return
     [[ "$file" == *"$SCRIPT_NAME"* ]] && return
 
-    local changed=0
+    # Build mapping: service_keyword -> new_port
+    local ca_org1=${PORT_MAP[7054]}
+    local ca_org2=${PORT_MAP[8054]}
+    local ca_orderer=${PORT_MAP[9054]}
+    local ca_org3=${PORT_MAP[11054]}
+    local peer0_org1=${PORT_MAP[7051]}
+    local peer0_org2=${PORT_MAP[9051]}
+    local peer0_org3=${PORT_MAP[11051]}
+    local orderer1=${PORT_MAP[7050]}
+    local orderer1_admin=${PORT_MAP[7053]}
+    local orderer2_admin=${PORT_MAP[7055]}
+    local orderer3_admin=${PORT_MAP[7057]}
+    local orderer4_admin=${PORT_MAP[7059]}
+    local cert_ca_org1=${PORT_MAP[7054]}
+    local cert_ca_org2=${PORT_MAP[8054]}
+    local cert_ca_orderer=${PORT_MAP[9054]}
 
-    # Update localhost:PORT patterns
-    for orig in "${!PORT_MAP[@]}"; do
-        local new=${PORT_MAP[$orig]}
-        # Pattern 1: localhost:PORT (URL connections)
-        if grep -q "localhost:${orig}" "$file"; then
-            sed -i "s/localhost:${orig}/localhost:${new}/g" "$file"
-            changed=1
-        fi
-        # Pattern 2: localhost-PORT- (certificate filenames like localhost-7054-ca-org1.pem)
-        if grep -q "localhost-${orig}-" "$file"; then
-            sed -i "s/localhost-${orig}-/localhost-${new}-/g" "$file"
-            changed=1
-        fi
-    done
+    local script_basename=$(basename "$file")
+
+    local original
+    original=$(cat "$file")
+    local content="$original"
+
+    # Run python script for context-aware replacement
+    content=$(CA_ORG1="$ca_org1" CA_ORG2="$ca_org2" CA_ORDERER="$ca_orderer" CA_ORG3="$ca_org3" \
+        PEER_ORG1="$peer0_org1" PEER_ORG2="$peer0_org2" PEER_ORG3="$peer0_org3" \
+        ORDERER1="$orderer1" ORD1_ADMIN="$orderer1_admin" ORD2_ADMIN="$orderer2_admin" \
+        ORD3_ADMIN="$orderer3_admin" ORD4_ADMIN="$orderer4_admin" \
+        SCRIPT_BASE="$script_basename" \
+        python3 -c '
+import os, re, sys
+content = sys.stdin.read()
+e = os.environ
+basename = e["SCRIPT_BASE"]
+
+def sub(pat, repl, text):
+    return re.sub(pat, repl, text)
+
+# CA URLs - context: --caname ca-XXX
+content = sub(r"localhost:\d+([^\n]*--caname ca-org1\b)", "localhost:" + e["CA_ORG1"] + r"\1", content)
+content = sub(r"localhost:\d+([^\n]*--caname ca-org2\b)", "localhost:" + e["CA_ORG2"] + r"\1", content)
+content = sub(r"localhost:\d+([^\n]*--caname ca-orderer\b)", "localhost:" + e["CA_ORDERER"] + r"\1", content)
+content = sub(r"localhost:\d+([^\n]*--caname ca-org3\b)", "localhost:" + e["CA_ORG3"] + r"\1", content)
+
+# Peer addresses - context: --peerAddresses paired with org cert files
+# In ccutils.sh and similar: --peerAddresses localhost:PORT --tlsRootCertFiles $PEER0_ORG1_CA
+content = sub(r"--peerAddresses localhost:\d+(\s+--tlsRootCertFiles[^\n]*ORG1_CA)", "--peerAddresses localhost:" + e["PEER_ORG1"] + r"\1", content)
+content = sub(r"--peerAddresses localhost:\d+(\s+--tlsRootCertFiles[^\n]*ORG2_CA)", "--peerAddresses localhost:" + e["PEER_ORG2"] + r"\1", content)
+content = sub(r"--peerAddresses localhost:\d+(\s+--tlsRootCertFiles[^\n]*ORG3_CA)", "--peerAddresses localhost:" + e["PEER_ORG3"] + r"\1", content)
+
+# Orderer endpoint: -o localhost:PORT (regular orderer port 7050, not admin)
+# Match anywhere in line that has -o localhost:PORT followed by --ordererTLSHostname
+content = sub(r"(-o )localhost:\d+(\s+--ordererTLSHostnameOverride)", r"\1localhost:" + e["ORDERER1"] + r"\2", content)
+
+# Orderer admin: osnadmin channel join -o localhost:PORT (per orderer script)
+if "orderer.sh" == basename:
+    content = sub(r"(osnadmin channel join[^\n]*-o )localhost:\d+", r"\1localhost:" + e["ORD1_ADMIN"], content)
+elif "orderer2.sh" == basename:
+    content = sub(r"(osnadmin channel join[^\n]*-o )localhost:\d+", r"\1localhost:" + e["ORD2_ADMIN"], content)
+elif "orderer3.sh" == basename:
+    content = sub(r"(osnadmin channel join[^\n]*-o )localhost:\d+", r"\1localhost:" + e["ORD3_ADMIN"], content)
+elif "orderer4.sh" == basename:
+    content = sub(r"(osnadmin channel join[^\n]*-o )localhost:\d+", r"\1localhost:" + e["ORD4_ADMIN"], content)
+
+# CORE_PEER_ADDRESS in env scripts - org-aware via if-block context
+# Use stateful pass: track which org branch we are inside
+out_lines = []
+current_org = 0
+for line in content.split("\n"):
+    m = re.search(r"USING_ORG -eq (\d+)", line)
+    if not m:
+        m = re.search(r"ORG -eq (\d+)", line)
+    if m:
+        current_org = int(m.group(1))
+    # also detect setOrgEnv style: if [ $ORG -eq N ]
+    m2 = re.match(r"\s*if\s*\[\s*\$ORG\s*=\s*\"?(\d+)\"?\s*\]", line)
+    if m2:
+        current_org = int(m2.group(1))
+    if "CORE_PEER_ADDRESS=localhost:" in line:
+        port_map = {1: e["PEER_ORG1"], 2: e["PEER_ORG2"], 3: e["PEER_ORG3"]}
+        if current_org in port_map:
+            line = re.sub(r"localhost:\d+", "localhost:" + port_map[current_org], line)
+    out_lines.append(line)
+content = "\n".join(out_lines)
+
+# Certificate filenames: localhost-PORT- pattern
+content = sub(r"localhost-\d+-ca-org1", "localhost-" + e["CA_ORG1"] + "-ca-org1", content)
+content = sub(r"localhost-\d+-ca-org2", "localhost-" + e["CA_ORG2"] + "-ca-org2", content)
+content = sub(r"localhost-\d+-ca-orderer", "localhost-" + e["CA_ORDERER"] + "-ca-orderer", content)
+content = sub(r"localhost-\d+-ca-org3", "localhost-" + e["CA_ORG3"] + "-ca-org3", content)
+
+sys.stdout.write(content)
+' <<< "$content")
 
     # Update container name references in scripts
     if [[ -n "$NEW_NETWORK" ]]; then
         for container in "${CONTAINERS[@]}"; do
-            # Update docker exec/logs/etc commands that reference container names
-            # Be careful to only match container names, not hostnames
-            if grep -qE "(docker|CONTAINER_CLI).*[[:space:]]${container}([[:space:]]|\$)" "$file"; then
-                sed -i -E "s/([[:space:]])${container}([[:space:]]|\$)/\1${NEW_NETWORK}_${container}\2/g" "$file"
-                changed=1
+            if echo "$content" | grep -qE "(docker|CONTAINER_CLI).*[[:space:]]${container}([[:space:]]|\$)"; then
+                content=$(echo "$content" | sed -E "s/([[:space:]])${container}([[:space:]]|\$)/\1${NEW_NETWORK}_${container}\2/g")
             fi
         done
     fi
 
-    [[ $changed -eq 1 ]] && echo -e "  ${GREEN}Updated:${NC} ${file#$SCRIPT_DIR/}"
+    if [[ "$content" != "$original" ]]; then
+        echo "$content" > "$file"
+        echo -e "  ${GREEN}Updated:${NC} ${file#$SCRIPT_DIR/}"
+    fi
 }
 
 # Update network.sh clearContainers function to only affect this network's containers
@@ -242,16 +499,13 @@ update_network_sh() {
     [[ ! -f "$file" ]] && return
 
     if [[ -n "$NEW_NETWORK" ]]; then
-        # Add COMPOSE_PROJECT_NAME export near the top of the script (after the shebang and initial comments)
-        # This ensures docker-compose uses our network name as the project name
-        if ! grep -q "COMPOSE_PROJECT_NAME=" "$file"; then
-            # Insert after the "export VERBOSE=false" line or near the top exports
-            if grep -q "export VERBOSE=false" "$file"; then
-                sed -i "/export VERBOSE=false/a export COMPOSE_PROJECT_NAME=${NEW_NETWORK}" "$file"
-            else
-                # Fallback: insert after FABRIC_CFG_PATH export
-                sed -i "/export FABRIC_CFG_PATH/a export COMPOSE_PROJECT_NAME=${NEW_NETWORK}" "$file"
-            fi
+        # Update COMPOSE_PROJECT_NAME export near the top of the script
+        if grep -q "export COMPOSE_PROJECT_NAME=" "$file"; then
+            sed -i -E "s/(export COMPOSE_PROJECT_NAME=)[^[:space:]]*/\1${NEW_NETWORK}/g" "$file"
+            echo -e "  ${GREEN}Updated:${NC} network.sh (updated COMPOSE_PROJECT_NAME=${NEW_NETWORK})"
+        else
+            # Fallback: insert after FABRIC_CFG_PATH export
+            sed -i "/export FABRIC_CFG_PATH/a export COMPOSE_PROJECT_NAME=${NEW_NETWORK}" "$file"
             echo -e "  ${GREEN}Updated:${NC} network.sh (added COMPOSE_PROJECT_NAME=${NEW_NETWORK})"
         fi
 
@@ -378,6 +632,8 @@ main() {
     echo -e "${BLUE}============================================${NC}"
     echo ""
 
+    load_previous_state
+    load_previous_network
     build_mappings
     create_backup
 
@@ -403,6 +659,7 @@ main() {
         echo -e "${RED}         The network may not work correctly.${NC}"
     fi
 
+    save_state
     print_summary
 
     echo ""

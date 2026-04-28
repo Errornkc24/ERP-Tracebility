@@ -5,11 +5,12 @@
 
 networks:
   test:
-    name: blocinfra
+    name: erp_tracechain
 
 services:
   couchdb0:
-    container_name: blocinfra_couchdb0
+    container_name: erp_tracechain_couchdb0
+    hostname: "erp_tracechain_couchdb0"
     image: couchdb:3.4.2
     labels:
       service: hyperledger-fabric
@@ -21,7 +22,7 @@ services:
     # Comment/Uncomment the port mapping if you want to hide/expose the CouchDB service,
     # for example map it to utilize Fauxton User Interface in dev environments.
     ports:
-      - "2010:5984"
+      - "6001:5984"
     networks:
       - test
     healthcheck:
@@ -45,7 +46,8 @@ services:
         condition: service_healthy
 
   couchdb1:
-    container_name: blocinfra_couchdb1
+    container_name: erp_tracechain_couchdb1
+    hostname: "erp_tracechain_couchdb1"
     image: couchdb:3.4.2
     labels:
       service: hyperledger-fabric
@@ -57,7 +59,7 @@ services:
     # Comment/Uncomment the port mapping if you want to hide/expose the CouchDB service,
     # for example map it to utilize Fauxton User Interface in dev environments.
     ports:
-      - "2019:5984"
+      - "6010:5984"
     networks:
       - test
     healthcheck:
