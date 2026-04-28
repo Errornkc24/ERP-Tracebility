@@ -40,7 +40,7 @@ Thumbs.db
 .agent/
 .codex/
 .gemini/
-
+.port_backup_*/
 # OS specific
 C:\Users\*.log
 /tmp/
