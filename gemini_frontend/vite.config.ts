@@ -6,7 +6,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: {
           allowedHosts: [".ngrok-free.dev", ".ngrok-free.app", ".ngrok.io"],
-          port: 5173,
+          port: 5175,
           proxy: {
               '/api': {
                   target: 'http://localhost:3001',
